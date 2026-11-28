@@ -11,3 +11,5 @@ target_precompile_headers(BetterJumpingSE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/p
 if(MSVC)
     target_compile_options(BetterJumpingSE PRIVATE /permissive- /Zc:__cplusplus /utf-8 /bigobj)
 endif()
+# Match the static CRT used by the x64-windows-static vcpkg triplet.
+set_property(TARGET BetterJumpingSE PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

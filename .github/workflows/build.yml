@@ -1,0 +1,20 @@
+name: Build experimental DLL
+on:
+  push:
+    branches: [sprint-jump-fix]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+      - name: Compile
+        run: cmake --build build --config Release --parallel 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BetterJumpingSE-sprint-jump-fix
+          path: build/Release/BetterJumpingSE.dll
+          if-no-files-found: error

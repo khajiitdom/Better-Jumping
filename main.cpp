@@ -1,3 +1,20 @@
+#include <RE/Skyrim.h>
+#include <SKSE/SKSE.h>
+#include <REL/Relocation.h>
+#include <xbyak/xbyak.h>
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <type_traits>
+namespace logger = SKSE::log;
+namespace Plugin {
+inline constexpr auto NAME = "BetterJumpingSE";
+inline constexpr REL::Version VERSION{1, 9, 6, 0};
+}
 
 int   overwriteJump = 0;
 bool  doJump = false;
@@ -401,7 +418,7 @@ static void Install()
 	logger::info("Install Success");
 }
 
-SKSEPluginInfo(.Version = Plugin::VERSION, .Name = Plugin::NAME)
+
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {

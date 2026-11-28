@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.21)
+project(BetterJumpingSE VERSION 1.9.6 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(CommonLibSSE CONFIG REQUIRED)
+find_package(xbyak CONFIG REQUIRED)
+add_commonlibsse_plugin(BetterJumpingSE SOURCES main.cpp)
+target_link_libraries(BetterJumpingSE PRIVATE xbyak::xbyak)

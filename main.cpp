@@ -201,7 +201,10 @@ bool CanSecondJump()
 	} else if (verticalVelocity <= 0.0f && charController->fallTime < cfg_coyoteTime) {
 		doJump = true;
 	} else if (overwriteJump != 0) {
-		overwriteJump--;
+		if (cfg_limitFallTime > 0 && charController->fallTime >= cfg_limitFallTime)
+			return false;
+		if (overwriteJump > 0)
+			--overwriteJump;
 		doJump = true;
 	} else if (!player->IsOnMount()) {
 		return false;
@@ -231,8 +234,10 @@ RE::hkpCharacterStateType CanSecondJump2(RE::bhkCharacterController* charControl
 	if (RE::PlayerCharacter::GetSingleton() != reinterpret_cast<RE::Actor*>(property->value.data))
 		return state;
 
-	if (cfg_limitFallTime > 0 && charController->fallTime >= cfg_limitFallTime)
+	if (cfg_limitFallTime > 0 && charController->fallTime >= cfg_limitFallTime) {
+		doJump = false;
 		return state;
+	}
 
 	doJump = false;
 	return RE::hkpCharacterStateType::kJumping;
@@ -266,7 +271,10 @@ static inline REL::Relocation<decltype(ApplyMomentum)> originalMovementFunction;
 static const RE::BSFixedString                         kOverrideName = "BetterJumpingOverride";
 
 TypeData tempTypeData;
-uint32_t oldTypeID;
+bool sprintSnapshotValid = false;
+bool sprintMomentumActive = false;
+bool wasInAir = false;
+const RE::bhkCharacterController* momentumController = nullptr;
 
 bool ApplyMomentum(RE::Actor* actor, RE::BGSMovementType* type, TypeData* typeData)
 {
@@ -278,28 +286,51 @@ bool ApplyMomentum(RE::Actor* actor, RE::BGSMovementType* type, TypeData* typeDa
 	auto charController = actor->GetCharController();
 	auto highProcess = actor->GetHighProcess();
 
-	if (!charController || !highProcess)
+	if (!charController || !highProcess) {
+		momentumController = nullptr;
+		sprintSnapshotValid = false;
+		sprintMomentumActive = false;
+		wasInAir = false;
 		return result;
-
-	uint32_t typeID = type->GetFormID();
-
-	auto state = charController->context.currentState;
-	bool isInAir = (state == RE::hkpCharacterStateType::kJumping || state == RE::hkpCharacterStateType::kInAir);
-
-	if (RE::PlayerCharacter::GetSingleton()->GetPlayerRuntimeData().playerFlags.isSprinting) {
-		
-		if (isInAir) {
-			if (highProcess->currentMovementType.typeName == kOverrideName) {
-				*typeData = highProcess->currentMovementType;
-			} else {
-				*typeData = MergeMaxMovementTypeData(*typeData, tempTypeData, kOverrideName);
-			}
-		} else if (oldTypeID != typeID) {
-			tempTypeData = highProcess->currentMovementType;
-		}
 	}
 
-	oldTypeID = typeID;
+	// Preserve a pre-jump movement profile, not the transient sprint flag.
+	if (!result || !type || !typeData)
+		return result;
+
+	if (momentumController != charController) {
+		momentumController = charController;
+		sprintSnapshotValid = false;
+		sprintMomentumActive = false;
+		wasInAir = false;
+	}
+
+	const auto state = charController->context.currentState;
+	const bool inAir = state == RE::hkpCharacterStateType::kJumping ||
+	                   state == RE::hkpCharacterStateType::kInAir;
+	const bool sprinting = RE::PlayerCharacter::GetSingleton()->GetPlayerRuntimeData().playerFlags.isSprinting ||
+	                       actor->AsActorState()->IsSprinting();
+
+	if (inAir) {
+		if (!wasInAir) {
+			sprintMomentumActive = sprintSnapshotValid && (sprinting || isSprint);
+			logger::info("Momentum takeoff: snapshot={}, active={}", sprintSnapshotValid, sprintMomentumActive);
+		}
+		if (sprintMomentumActive) {
+			*typeData = MergeMaxMovementTypeData(*typeData, tempTypeData, kOverrideName);
+		}
+	} else {
+		if (wasInAir)
+			logger::info("Momentum landing: clearing airborne override");
+		sprintMomentumActive = false;
+		sprintSnapshotValid = false;
+		if (state == RE::hkpCharacterStateType::kOnGround && sprinting &&
+		    typeData->typeName != kOverrideName) {
+			tempTypeData = *typeData;
+			sprintSnapshotValid = true;
+		}
+	}
+	wasInAir = inAir;
 	return result;
 }
 

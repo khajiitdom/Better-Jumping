@@ -2,6 +2,8 @@
 #include <SKSE/SKSE.h>
 #include <REL/Relocation.h>
 #include <xbyak/xbyak.h>
+#include <spdlog/sinks/basic_file_sink.h>
+#include <memory>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -240,15 +242,8 @@ RE::hkpCharacterStateType CanSecondJump2(RE::bhkCharacterController* charControl
 	if (!doJump)
 		return state;
 
-	auto worldObject = charController->GetRigidBody();
-	if (!worldObject || !worldObject->HasProperty(1000))
-		return state;
-
-	auto property = worldObject->GetProperty(1000);
-	if (!property)
-		return state;
-
-	if (RE::PlayerCharacter::GetSingleton() != reinterpret_cast<RE::Actor*>(property->value.data))
+	auto player = RE::PlayerCharacter::GetSingleton();
+	if (!player || player->GetCharController() != charController)
 		return state;
 
 	if (cfg_limitFallTime > 0 && charController->fallTime >= cfg_limitFallTime) {
@@ -269,16 +264,16 @@ TypeData MergeMaxMovementTypeData(const TypeData& a, const TypeData& b, const RE
 
 	for (uint32_t dir = 0; dir < SPEED_DIRECTIONS::kTotal; ++dir) {
 		for (uint32_t speedIdx = 0; speedIdx < MaxSpeeds::kTotal; ++speedIdx) {
-			result.defaultData.speeds[dir][speedIdx] = std::max(
+			result.defaultData.speeds[dir][speedIdx] = (std::max)(
 				a.defaultData.speeds[dir][speedIdx],
 				b.defaultData.speeds[dir][speedIdx]);
 		}
 	}
 
-	result.defaultData.rotateWhileMovingRun = std::max(a.defaultData.rotateWhileMovingRun, b.defaultData.rotateWhileMovingRun);
-	result.directional = std::max(a.directional, b.directional);
-	result.movementSpeed = std::max(a.movementSpeed, b.movementSpeed);
-	result.rotationSpeed = std::max(a.rotationSpeed, b.rotationSpeed);
+	result.defaultData.rotateWhileMovingRun = (std::max)(a.defaultData.rotateWhileMovingRun, b.defaultData.rotateWhileMovingRun);
+	result.directional = (std::max)(a.directional, b.directional);
+	result.movementSpeed = (std::max)(a.movementSpeed, b.movementSpeed);
+	result.rotationSpeed = (std::max)(a.rotationSpeed, b.rotationSpeed);
 
 	return result;
 }
@@ -301,9 +296,8 @@ bool ApplyMomentum(RE::Actor* actor, RE::BGSMovementType* type, TypeData* typeDa
 		return result;
 
 	auto charController = actor->GetCharController();
-	auto highProcess = actor->GetHighProcess();
 
-	if (!charController || !highProcess) {
+	if (!charController) {
 		momentumController = nullptr;
 		sprintSnapshotValid = false;
 		sprintMomentumActive = false;
@@ -325,8 +319,7 @@ bool ApplyMomentum(RE::Actor* actor, RE::BGSMovementType* type, TypeData* typeDa
 	const auto state = charController->context.currentState;
 	const bool inAir = state == RE::hkpCharacterStateType::kJumping ||
 	                   state == RE::hkpCharacterStateType::kInAir;
-	const bool sprinting = RE::PlayerCharacter::GetSingleton()->GetPlayerRuntimeData().playerFlags.isSprinting ||
-	                       actor->AsActorState()->IsSprinting();
+	const bool sprinting = actor->AsActorState()->IsSprinting();
 
 	if (inAir) {
 		if (!wasInAir) {
@@ -405,7 +398,7 @@ static void Install()
 	auto& trampoline = SKSE::GetTrampoline();
 
 	auto blockforceLand = REL::VariantID(78200, 80098, 0xE725C0).address() + REL::Relocate(0x6A, 0x6C, 0x6A);
-	REL::safe_write(blockforceLand, REL::JMP8);
+	REL::safe_write(blockforceLand, static_cast<std::uint8_t>(0xEB));
 
 	auto jumpMult = REL::VariantID(36271, 37257, 0x5DA540).address() + REL::Relocate(0x190, 0x17F, 0x190);
 	trampoline.write_call<5>(jumpMult, MultiplyJump);
@@ -422,9 +415,14 @@ static void Install()
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	SKSE::Init(a_skse, false);
-
-	SKSE::log::init();
+	SKSE::Init(a_skse);
+	if (auto path = SKSE::log::log_directory()) {
+		*path /= "BetterJumpingSE.log";
+		auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path->string(), true);
+		spdlog::set_default_logger(std::make_shared<spdlog::logger>("BetterJumpingSE", sink));
+		spdlog::set_level(spdlog::level::info);
+		spdlog::flush_on(spdlog::level::info);
+	}
 
 	SKSE::AllocTrampoline(1 << 7);
 

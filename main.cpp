@@ -29,6 +29,7 @@ float cfg_normalMult = 1.0f;
 float cfg_secondMult = 1.0f;
 float cfg_sprintMult = 1.0f;
 bool   cfg_enableMomentum = false;
+bool cfg_blockForceLand = false;
 float cfg_coyoteTime = 0.0f;
 
 template <typename T>
@@ -157,6 +158,13 @@ void LoadJumpCount()
 				}
 				break;
 			}
+		case 9:
+			{
+				int ret;
+				if (TryParse(sv, ret))
+					cfg_blockForceLand = ret != 0;
+				break;
+			}
 		default:
 			break;
 		}
@@ -235,6 +243,19 @@ bool CanSecondJump()
 RE::hkpCharacterStateType CanSecondJump2(RE::bhkCharacterController* charController)
 {
 	auto state = charController->context.currentState;
+	auto playerForLog = RE::PlayerCharacter::GetSingleton();
+	if (playerForLog && playerForLog->GetCharController() == charController) {
+		static const RE::bhkCharacterController* lastController = nullptr;
+		static int lastState = -1;
+		const int current = static_cast<int>(state);
+		if (lastController != charController || lastState != current) {
+			logger::info("Jump state: {} -> {}, fallTime={}, pending={}", lastState, current, charController->fallTime, doJump);
+			lastController = charController;
+			lastState = current;
+		}
+		if (state == RE::hkpCharacterStateType::kOnGround)
+			doJump = false;
+	}
 
 	if (state != RE::hkpCharacterStateType::kInAir)
 		return state;
@@ -259,7 +280,7 @@ using namespace RE::Movement;
 
 TypeData MergeMaxMovementTypeData(const TypeData& a, const TypeData& b, const RE::BSFixedString& newName)
 {
-	TypeData result;
+	TypeData result = a;
 	result.typeName = newName;
 
 	for (uint32_t dir = 0; dir < SPEED_DIRECTIONS::kTotal; ++dir) {
@@ -306,7 +327,7 @@ bool ApplyMomentum(RE::Actor* actor, RE::BGSMovementType* type, TypeData* typeDa
 	}
 
 	// Preserve a pre-jump movement profile, not the transient sprint flag.
-	if (!result || !type || !typeData)
+	if (!type || !typeData)
 		return result;
 
 	if (momentumController != charController) {
@@ -319,11 +340,13 @@ bool ApplyMomentum(RE::Actor* actor, RE::BGSMovementType* type, TypeData* typeDa
 	const auto state = charController->context.currentState;
 	const bool inAir = state == RE::hkpCharacterStateType::kJumping ||
 	                   state == RE::hkpCharacterStateType::kInAir;
-	const bool sprinting = actor->AsActorState()->IsSprinting();
+	bool graphSprint = false;
+	actor->GetGraphVariableBool("iSyncSprintState", graphSprint);
+	const bool sprinting = actor->AsActorState()->IsSprinting() || graphSprint;
 
 	if (inAir) {
 		if (!wasInAir) {
-			sprintMomentumActive = sprintSnapshotValid && (sprinting || isSprint);
+			sprintMomentumActive = sprintSnapshotValid;
 			logger::info("Momentum takeoff: snapshot={}, active={}", sprintSnapshotValid, sprintMomentumActive);
 		}
 		if (sprintMomentumActive) {
@@ -334,7 +357,7 @@ bool ApplyMomentum(RE::Actor* actor, RE::BGSMovementType* type, TypeData* typeDa
 			logger::info("Momentum landing: clearing airborne override");
 		sprintMomentumActive = false;
 		sprintSnapshotValid = false;
-		if (state == RE::hkpCharacterStateType::kOnGround && sprinting &&
+		if (result && state == RE::hkpCharacterStateType::kOnGround && sprinting &&
 		    typeData->typeName != kOverrideName) {
 			tempTypeData = *typeData;
 			sprintSnapshotValid = true;
@@ -398,7 +421,12 @@ static void Install()
 	auto& trampoline = SKSE::GetTrampoline();
 
 	auto blockforceLand = REL::VariantID(78200, 80098, 0xE725C0).address() + REL::Relocate(0x6A, 0x6C, 0x6A);
-	REL::safe_write(blockforceLand, static_cast<std::uint8_t>(0xEB));
+	if (cfg_blockForceLand) {
+		REL::safe_write(blockforceLand, static_cast<std::uint8_t>(0xEB));
+		logger::info("ForceLand: legacy suppression enabled");
+	} else {
+		logger::info("ForceLand: native landing branch preserved (experimental)");
+	}
 
 	auto jumpMult = REL::VariantID(36271, 37257, 0x5DA540).address() + REL::Relocate(0x190, 0x17F, 0x190);
 	trampoline.write_call<5>(jumpMult, MultiplyJump);
